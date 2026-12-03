@@ -1,0 +1,10 @@
+require("dotenv").config();
+const express=require("express"), helmet=require("helmet"), rateLimit=require("express-rate-limit"), bcrypt=require("bcryptjs"), {Pool}=require("pg");
+const app=express(); app.use(helmet({contentSecurityPolicy:false})); app.use(express.urlencoded({extended:false})); app.use(express.json()); app.use(express.static("public"));
+const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:process.env.DATABASE_URL?{rejectUnauthorized:false}:false});
+async function init(){await pool.query(`CREATE TABLE IF NOT EXISTS lab_events(id BIGSERIAL PRIMARY KEY, test_name TEXT NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())`)}
+app.get("/health",(_,res)=>res.json({ok:true}));
+app.post("/api/test",rateLimit({windowMs:60000,max:10}),async(req,res)=>{try{const name=String(req.body.testName||"").trim().slice(0,80);if(!name||!req.body.consent)return res.status(400).json({error:"Informe um identificador e aceite a simulação."});await pool.query("INSERT INTO lab_events(test_name) VALUES($1)",[name]);res.json({ok:true,message:"Simulação registrada. Nenhuma senha foi solicitada ou armazenada."});}catch(e){console.error(e);res.status(500).json({error:"Falha ao registrar."})}});
+function auth(req,res,next){const h=req.headers.authorization||"",p=h.split(" ");if(p[0]!=="Basic")return res.set("WWW-Authenticate","Basic realm=\"Login Lab Admin\"").status(401).send("Acesso restrito");const v=Buffer.from(p[1]||"","base64").toString().split(":");if(v[0]!==process.env.ADMIN_USER||v.slice(1).join(":")!==process.env.ADMIN_PASSWORD)return res.status(401).send("Não autorizado");next()}
+app.get("/admin",auth,async(_,res)=>{try{const r=await pool.query("SELECT test_name,created_at FROM lab_events ORDER BY id DESC LIMIT 100");res.json(r.rows)}catch(e){res.status(500).json({error:"Banco indisponível"})}});
+const port=process.env.PORT||3000;init().then(()=>app.listen(port,"0.0.0.0",()=>console.log("Login Lab ativo na porta "+port))).catch(e=>{console.error(e);process.exit(1)});
